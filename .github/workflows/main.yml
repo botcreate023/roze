@@ -14,59 +14,55 @@ jobs:
         shell: bash
         run: git clone --depth 1 https://git.xeondev.com/roze/roze.git roze
 
-      - name: Cache Zig installation
-        id: zig-cache
+      - name: Cache Zig 0.17.1 installation
         uses: actions/cache@v4
         with:
           path: ~/.cache/roze-zig
-          key: roze-zig-linux-x86_64-0.17.0-dev.1946+d813faaf0-${{ hashFiles('roze/envrc') }}
+          key: roze-zig-linux-x86_64-0.17.1-${{ hashFiles('roze/envrc', 'roze/build.zig.zon') }}
 
-      - name: Install Zig (pinned -> mirror/master fallback)
+      - name: Install Zig 0.17.1
         shell: bash
         run: |
           set -euo pipefail
-          PINNED_VERSION="0.17.0-dev.1946+d813faaf0"
           INSTALL_ROOT="$HOME/.cache/roze-zig"
           mkdir -p "$INSTALL_ROOT"
 
           ZIG_BIN="$(find "$INSTALL_ROOT" -maxdepth 3 -type f -name zig -executable 2>/dev/null | head -n 1 || true)"
 
           if [ -z "$ZIG_BIN" ]; then
-            INSTALLED=0
-
             if [ -n "${ZIG_TARBALL_URL:-}" ]; then
-              if curl -fsSL "$ZIG_TARBALL_URL" -o /tmp/zig.tar.xz; then
-                tar -xJf /tmp/zig.tar.xz -C "$INSTALL_ROOT"
-                INSTALLED=1
-              fi
-            fi
+              TARBALL_URL="$ZIG_TARBALL_URL"
+            else
+              TARBALL_URL="$(curl -fsSL https://ziglang.org/download/index.json | python3 - <<'PY'
+              import json, sys
+              
+              d = json.load(sys.stdin)
+              entry = d.get("0.17.1") or next(
+                  (
+                      v
+                      for k, v in d.items()
+                      if k.startswith("0.17.") and isinstance(v, dict) and "x86_64-linux" in v
+                  ),
+                  None,
+              )
+              if not entry or "x86_64-linux" not in entry:
+                  sys.exit(1)
+              print(entry["x86_64-linux"]["tarball"])
+              PY
+              )"
+                          fi
+              
+                          curl -fsSL "$TARBALL_URL" -o /tmp/zig.tar.xz
+                          tar -xJf /tmp/zig.tar.xz -C "$INSTALL_ROOT"
+                          rm -f /tmp/zig.tar.xz
+                          ZIG_BIN="$(find "$INSTALL_ROOT" -maxdepth 3 -type f -name zig -executable | head -n 1)"
+                        fi
+              
+                        test -n "$ZIG_BIN"
+                        echo "$(dirname "$ZIG_BIN")" >> "$GITHUB_PATH"
+                        "$ZIG_BIN" version
 
-            if [ "$INSTALLED" -eq 0 ]; then
-              PINNED_URL="https://ziglang.org/builds/zig-x86_64-linux-${PINNED_VERSION}.tar.xz"
-              if curl -fsSL "$PINNED_URL" -o /tmp/zig.tar.xz; then
-                tar -xJf /tmp/zig.tar.xz -C "$INSTALL_ROOT"
-                INSTALLED=1
-              fi
-            fi
-
-            if [ "$INSTALLED" -eq 0 ]; then
-              echo "Pinned Zig snapshot unavailable; resolving current master tarball..."
-              MASTER_URL="$(curl -fsSL https://ziglang.org/download/index.json \
-                | python3 -c 'import sys, json; d=json.load(sys.stdin); print(d["master"]["x86_64-linux"]["tarball"])')"
-              curl -fsSL "$MASTER_URL" -o /tmp/zig.tar.xz
-              tar -xJf /tmp/zig.tar.xz -C "$INSTALL_ROOT"
-              INSTALLED=1
-            fi
-
-            rm -f /tmp/zig.tar.xz
-            ZIG_BIN="$(find "$INSTALL_ROOT" -maxdepth 3 -type f -name zig -executable | head -n 1)"
-          fi
-
-          test -n "$ZIG_BIN"
-          echo "$(dirname "$ZIG_BIN")" >> "$GITHUB_PATH"
-          "$ZIG_BIN" version
-
-      - name: Run unit tests (optional)
+      - name: Run unit tests
         shell: bash
         working-directory: roze
         run: zig build test
