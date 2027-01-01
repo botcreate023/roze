@@ -1,77 +1,31 @@
 name: Build Roze (Linux)
-
 on:
   workflow_dispatch:
   push:
     branches: [main]
-
 jobs:
   build-linux:
     runs-on: ubuntu-latest
-
     steps:
       - name: Clone Roze
         shell: bash
         run: git clone --depth 1 https://git.xeondev.com/roze/roze.git roze
-
-      - name: Cache Zig 0.17.1 installation
+      - name: Cache Zig 0.17.1
         uses: actions/cache@v4
         with:
           path: ~/.cache/roze-zig
           key: roze-zig-linux-x86_64-0.17.1-${{ hashFiles('roze/envrc', 'roze/build.zig.zon') }}
-
       - name: Install Zig 0.17.1
         shell: bash
-        run: |
-          set -euo pipefail
-          INSTALL_ROOT="$HOME/.cache/roze-zig"
-          mkdir -p "$INSTALL_ROOT"
-
-          ZIG_BIN="$(find "$INSTALL_ROOT" -maxdepth 3 -type f -name zig -executable 2>/dev/null | head -n 1 || true)"
-
-          if [ -z "$ZIG_BIN" ]; then
-            if [ -n "${ZIG_TARBALL_URL:-}" ]; then
-              TARBALL_URL="$ZIG_TARBALL_URL"
-            else
-              TARBALL_URL="$(curl -fsSL https://ziglang.org/download/index.json | python3 - <<'PY'
-              import json, sys
-              
-              d = json.load(sys.stdin)
-              entry = d.get("0.17.1") or next(
-                  (
-                      v
-                      for k, v in d.items()
-                      if k.startswith("0.17.") and isinstance(v, dict) and "x86_64-linux" in v
-                  ),
-                  None,
-              )
-              if not entry or "x86_64-linux" not in entry:
-                  sys.exit(1)
-              print(entry["x86_64-linux"]["tarball"])
-              PY
-              )"
-                          fi
-              
-                          curl -fsSL "$TARBALL_URL" -o /tmp/zig.tar.xz
-                          tar -xJf /tmp/zig.tar.xz -C "$INSTALL_ROOT"
-                          rm -f /tmp/zig.tar.xz
-                          ZIG_BIN="$(find "$INSTALL_ROOT" -maxdepth 3 -type f -name zig -executable | head -n 1)"
-                        fi
-              
-                        test -n "$ZIG_BIN"
-                        echo "$(dirname "$ZIG_BIN")" >> "$GITHUB_PATH"
-                        "$ZIG_BIN" version
-
+        run: set -euo pipefail; INSTALL_ROOT="$HOME/.cache/roze-zig"; mkdir -p "$INSTALL_ROOT"; ZIG_BIN="$(find "$INSTALL_ROOT" -maxdepth 3 -type f -name zig -executable 2>/dev/null | head -n 1 || true)"; if [ -z "$ZIG_BIN" ]; then URL="${ZIG_TARBALL_URL:-$(curl -fsSL https://ziglang.org/download/index.json | python3 -c 'import json,sys; d=json.load(sys.stdin); e=d.get("0.17.1") or next((v for k,v in d.items() if k.startswith("0.17.") and isinstance(v,dict) and "x86_64-linux" in v),None); print(e["x86_64-linux"]["tarball"])')}"; curl -fsSL "$URL" -o /tmp/zig.tar.xz && tar -xJf /tmp/zig.tar.xz -C "$INSTALL_ROOT" && rm -f /tmp/zig.tar.xz; ZIG_BIN="$(find "$INSTALL_ROOT" -maxdepth 3 -type f -name zig -executable | head -n 1)"; fi; test -n "$ZIG_BIN"; echo "$(dirname "$ZIG_BIN")" >> "$GITHUB_PATH"; "$ZIG_BIN" version
       - name: Run unit tests
         shell: bash
         working-directory: roze
         run: zig build test
-
       - name: Build Linux binaries
         shell: bash
         working-directory: roze
         run: zig build -Doptimize=ReleaseSafe
-
       - name: Upload Linux binaries
         uses: actions/upload-artifact@v4
         with:
